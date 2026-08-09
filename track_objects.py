@@ -22,7 +22,6 @@ import matplotlib.pyplot as plt
 
 from openai import OpenAI
 from key import mykey, projectkey
-from diffusers import StableDiffusionInpaintPipeline
 from sam2.build_sam import build_sam2_video_predictor
 
 # Grounding DINO
@@ -56,7 +55,8 @@ def image_to_base64(image):
 
 def call_openai_api(prompt_messages, client):
     params = {
-        "model": "gpt-4o",
+        # "model": "gpt-4o",
+        "model": "Qwen/Qwen3.5-9B",
         "messages": prompt_messages,
         "max_tokens": 400,
         "temperature": 0,
@@ -388,7 +388,11 @@ def process_mask_signal(mask_add, mask_min):
 
 def main(input_video_path, output_video_path, num_key_frames, bbx_file, index_file):
     # First Part: Get object list from first key_frame using VLM
-    client = OpenAI(api_key=projectkey)
+    # client = OpenAI(api_key=projectkey)
+    client = OpenAI(
+        api_key="EMPTY",
+        base_url="http://127.0.0.1:8000/v1",
+    )
 
     ckpt_repo_id = "ShilongLiu/GroundingDINO"
     ckpt_filenmae = "groundingdino_swinb_cogcoor.pth"
@@ -409,14 +413,6 @@ def main(input_video_path, output_video_path, num_key_frames, bbx_file, index_fi
         float_type = torch.float32
     else:
         float_type = torch.float16
-
-    pipe = StableDiffusionInpaintPipeline.from_pretrained(
-        "stabilityai/stable-diffusion-2-inpainting",
-        torch_dtype=float_type,
-    )
-
-    if DEVICE.type != "cpu":
-        pipe = pipe.to("cuda")
 
     video_path = input_video_path
     sample_freq = 4
@@ -518,8 +514,6 @@ def main(input_video_path, output_video_path, num_key_frames, bbx_file, index_fi
     del groundingdino_model
     del sam
     del sam_predictor
-    del pipe
-
     torch.cuda.empty_cache()
     gc.collect()
 
