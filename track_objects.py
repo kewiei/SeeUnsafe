@@ -55,8 +55,10 @@ def image_to_base64(image):
 
 def call_openai_api(prompt_messages, client):
     params = {
-        # "model": "gpt-4o",
-        "model": "Qwen/Qwen3.5-9B",
+        # "model": "/data/data_1t/VLMs/Qwen3.5-9B",
+        # "model": "/data/data_1t/VLMs/Llama-3.2-11B-Vision-Instruct",
+        "model": "/data/data_1t/VLMs/LLaVA-OneVision-2-8B-Instruct",
+        # "model": "/data/data_1t/VLMs/InternVL3_5-8B",
         "messages": prompt_messages,
         "max_tokens": 400,
         "temperature": 0,
