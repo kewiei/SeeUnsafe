@@ -9,6 +9,7 @@ import csv
 import base64
 from io import BytesIO
 from collections import Counter
+from dataclasses import dataclass
 import shutil
 
 import numpy as np
@@ -45,6 +46,48 @@ from huggingface_hub import hf_hub_download
 sys.path.append(os.path.join(os.getcwd(), "GroundingDINO"))
 os.environ["CUDA_VISIBLE_DEVICES"] = "0,1"
 
+LOCAL_TRANSFORMERS_MODEL_PATHS = {
+    "Qwen3.5-9B": "/data/data_4t/VLMs/Qwen3.5-9B",
+    "Llama-3.2-11B-Vision-Instruct": "/data/data_4t/VLMs/Llama-3.2-11B-Vision-Instruct",
+    "LLaVA-OneVision-2-8B-Instruct": "/data/data_4t/VLMs/LLaVA-OneVision-2-8B-Instruct",
+    "InternVL3_5-8B": "/data/data_4t/VLMs/InternVL3_5-8B",
+}
+
+TRANSFORMERS_MODEL_SPECS = {
+    "Qwen3.5-9B": {
+        "path": LOCAL_TRANSFORMERS_MODEL_PATHS["Qwen3.5-9B"],
+        "loader_kind": "pipeline",
+        "trust_remote_code": False,
+    },
+    "Llama-3.2-11B-Vision-Instruct": {
+        "path": LOCAL_TRANSFORMERS_MODEL_PATHS["Llama-3.2-11B-Vision-Instruct"],
+        "loader_kind": "pipeline",
+        "trust_remote_code": False,
+    },
+    "LLaVA-OneVision-2-8B-Instruct": {
+        "path": LOCAL_TRANSFORMERS_MODEL_PATHS["LLaVA-OneVision-2-8B-Instruct"],
+        "loader_kind": "processor_model",
+        "trust_remote_code": True,
+    },
+    "InternVL3_5-8B": {
+        "path": LOCAL_TRANSFORMERS_MODEL_PATHS["InternVL3_5-8B"],
+        "loader_kind": "pipeline",
+        "trust_remote_code": True,
+    },
+}
+
+
+@dataclass
+class VLMBackend:
+    backend_type: str
+    model_name: str
+    client: object = None
+    generator: object = None
+    model: object = None
+    processor: object = None
+    tokenizer: object = None
+    loader_kind: str = None
+
 
 def image_to_base64(image):
     buffered = BytesIO()
@@ -53,26 +96,244 @@ def image_to_base64(image):
     return img_str
 
 
-def call_openai_api(prompt_messages, client):
-    params = {
-        # "model": "/data/data_1t/VLMs/Qwen3.5-9B",
-        # "model": "/data/data_1t/VLMs/Llama-3.2-11B-Vision-Instruct",
-        # "model": "/data/data_1t/VLMs/LLaVA-OneVision-2-8B-Instruct",
-        # "model": "/data/data_1t/VLMs/InternVL3_5-8B",
-        "model": "qwen3.5:9b",
-        "messages": prompt_messages,
-        "max_tokens": 400,
-        "temperature": 0,
-    }
-    result = client.chat.completions.create(**params)
-    return result.choices[0].message.content
+def get_transformers_torch_dtype():
+    if torch.cuda.is_available():
+        return torch.bfloat16
+    return torch.float32
 
 
-def get_object_list(video_path, client):
+def load_transformers_pipeline_backend(model_path, trust_remote_code):
+    from transformers import pipeline
+
+    return pipeline(
+        "image-text-to-text",
+        model=model_path,
+        device_map="auto",
+        torch_dtype=get_transformers_torch_dtype(),
+        trust_remote_code=trust_remote_code,
+    )
+
+
+def load_transformers_processor_model_backend(model_path, trust_remote_code):
+    from transformers import AutoModelForImageTextToText, AutoProcessor
+
+    processor = AutoProcessor.from_pretrained(
+        model_path,
+        trust_remote_code=trust_remote_code,
+    )
+    model = AutoModelForImageTextToText.from_pretrained(
+        model_path,
+        trust_remote_code=trust_remote_code,
+        torch_dtype=get_transformers_torch_dtype(),
+        device_map="auto",
+    ).eval()
+    return processor, model
+
+
+def build_vlm_backend(
+    backend_type,
+    model_name,
+    api_key=None,
+    base_url=None,
+):
+    if backend_type == "openai_compatible":
+        client = OpenAI(
+            api_key=api_key or "EMPTY",
+            base_url=base_url,
+        )
+        return VLMBackend(
+            backend_type=backend_type,
+            model_name=model_name,
+            client=client,
+        )
+
+    if backend_type == "transformers":
+        if model_name not in TRANSFORMERS_MODEL_SPECS:
+            raise ValueError(
+                f"Unsupported transformers model: {model_name}. "
+                f"Choose from: {', '.join(TRANSFORMERS_MODEL_SPECS.keys())}"
+            )
+
+        model_spec = TRANSFORMERS_MODEL_SPECS[model_name]
+        model_path = model_spec["path"]
+        loader_kind = model_spec["loader_kind"]
+        trust_remote_code = model_spec["trust_remote_code"]
+
+        if loader_kind == "pipeline":
+            generator = load_transformers_pipeline_backend(
+                model_path=model_path,
+                trust_remote_code=trust_remote_code,
+            )
+            return VLMBackend(
+                backend_type=backend_type,
+                model_name=model_name,
+                generator=generator,
+                loader_kind=loader_kind,
+            )
+
+        if loader_kind == "processor_model":
+            processor, model = load_transformers_processor_model_backend(
+                model_path=model_path,
+                trust_remote_code=trust_remote_code,
+            )
+            return VLMBackend(
+                backend_type=backend_type,
+                model_name=model_name,
+                model=model,
+                processor=processor,
+                loader_kind=loader_kind,
+            )
+
+        return VLMBackend(
+            backend_type=backend_type,
+            model_name=model_name,
+            loader_kind=loader_kind,
+        )
+
+    raise ValueError(f"Unsupported backend_type: {backend_type}")
+
+
+def convert_messages_for_transformers(prompt_messages, images):
+    transformed_messages = []
+    image_index = 0
+
+    for message in prompt_messages:
+        content = message["content"]
+        if isinstance(content, str):
+            transformed_messages.append(message)
+            continue
+
+        transformed_content = []
+        for item in content:
+            if item["type"] == "text":
+                transformed_content.append({"type": "text", "text": item["text"]})
+            elif item["type"] == "image_url":
+                if image_index >= len(images):
+                    raise ValueError("Not enough decoded images for transformers backend.")
+                transformed_content.append({"type": "image", "image": images[image_index]})
+                image_index += 1
+
+        transformed_messages.append(
+            {
+                "role": message["role"],
+                "content": transformed_content,
+            }
+        )
+
+    return transformed_messages
+
+
+def extract_text_from_generated_output(generated_output):
+    if isinstance(generated_output, list) and generated_output:
+        generated_output = generated_output[-1]
+
+    if isinstance(generated_output, dict):
+        content = generated_output.get("content", "")
+        if isinstance(content, list):
+            text_parts = [
+                item.get("text", "")
+                for item in content
+                if item.get("type") == "text"
+            ]
+            return "\n".join(part for part in text_parts if part).strip()
+        return str(content).strip()
+
+    return str(generated_output).strip()
+
+
+def move_inputs_to_model_device(inputs, model):
+    target_device = getattr(model, "device", None)
+    if target_device is None:
+        return inputs
+
+    moved_inputs = {}
+    for key, value in inputs.items():
+        if hasattr(value, "to"):
+            moved_inputs[key] = value.to(target_device)
+        else:
+            moved_inputs[key] = value
+    return moved_inputs
+
+
+def call_transformers_pipeline_backend(prompt_messages, backend, images):
+    transformed_messages = convert_messages_for_transformers(prompt_messages, images)
+    result = backend.generator(
+        text=transformed_messages,
+        max_new_tokens=400,
+        return_full_text=False,
+    )
+    if isinstance(result, list) and result:
+        first_result = result[0]
+        if isinstance(first_result, dict):
+            return extract_text_from_generated_output(
+                first_result.get("generated_text", "")
+            )
+    raise RuntimeError("Transformers pipeline backend returned an unexpected response format.")
+
+
+def call_transformers_processor_model_backend(prompt_messages, backend, images):
+    transformed_messages = convert_messages_for_transformers(prompt_messages, images)
+    prompt_text = backend.processor.apply_chat_template(
+        transformed_messages,
+        tokenize=False,
+        add_generation_prompt=True,
+    )
+    inputs = backend.processor(
+        text=[prompt_text],
+        images=images,
+        return_tensors="pt",
+        padding=True,
+    )
+    inputs = move_inputs_to_model_device(inputs, backend.model)
+
+    with torch.inference_mode():
+        output_ids = backend.model.generate(
+            **inputs,
+            max_new_tokens=400,
+            do_sample=False,
+        )
+
+    input_token_length = inputs["input_ids"].shape[1]
+    generated_ids = output_ids[:, input_token_length:]
+    return backend.processor.batch_decode(
+        generated_ids,
+        skip_special_tokens=True,
+        clean_up_tokenization_spaces=True,
+    )[0].strip()
+
+
+def call_vlm(prompt_messages, backend, images=None):
+    images = images or []
+    if backend.backend_type == "openai_compatible":
+        params = {
+            "model": backend.model_name,
+            "messages": prompt_messages,
+            "max_tokens": 400,
+            "temperature": 0,
+        }
+        result = backend.client.chat.completions.create(**params)
+        return result.choices[0].message.content
+
+    if backend.backend_type == "transformers":
+        if backend.loader_kind == "pipeline":
+            return call_transformers_pipeline_backend(prompt_messages, backend, images)
+        if backend.loader_kind == "processor_model":
+            return call_transformers_processor_model_backend(
+                prompt_messages, backend, images
+            )
+        raise RuntimeError(
+            f"Unsupported transformers loader_kind: {backend.loader_kind}"
+        )
+
+    raise ValueError(f"Unsupported backend_type: {backend.backend_type}")
+
+
+def get_object_list(video_path, backend):
     # Use the first frame for encoding
     video = cv2.VideoCapture(video_path)
 
     base64Frames = []
+    pil_frames = []
     frame_count = 0
     max_frames = 2  # Only process the first 2 frames
 
@@ -89,6 +350,7 @@ def get_object_list(video_path, client):
             frame = cv2.resize(frame, (new_w, new_h), interpolation=cv2.INTER_AREA)
         _, buffer = cv2.imencode(".jpg", frame)
         base64Frames.append(base64.b64encode(buffer).decode("utf-8"))
+        pil_frames.append(Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)))
         frame_count += 1
 
     video.release()
@@ -128,7 +390,7 @@ def get_object_list(video_path, client):
         },
     ]
 
-    response_state = call_openai_api(prompt_messages_state, client)
+    response_state = call_vlm(prompt_messages_state, backend, images=pil_frames[0:1])
     return response_state
 
 
@@ -407,12 +669,23 @@ def process_mask_signal(mask_add, mask_min):
     plt.show()
 
 
-def main(input_video_path, output_video_path, num_key_frames, bbx_file, index_file):
+def main(
+    input_video_path,
+    output_video_path,
+    num_key_frames,
+    bbx_file,
+    index_file,
+    vlm_backend_type="openai_compatible",
+    vlm_model="qwen3.5:9b",
+    vlm_base_url="http://127.0.0.1:11434/v1",
+    vlm_api_key="ollama",
+):
     # First Part: Get object list from first key_frame using VLM
-    # client = OpenAI(api_key=projectkey)
-    client = OpenAI(
-        api_key="ollama",
-        base_url="http://127.0.0.1:11434/v1",
+    backend = build_vlm_backend(
+        backend_type=vlm_backend_type,
+        model_name=vlm_model,
+        api_key=vlm_api_key,
+        base_url=vlm_base_url,
     )
 
     ckpt_repo_id = "ShilongLiu/GroundingDINO"
@@ -441,7 +714,7 @@ def main(input_video_path, output_video_path, num_key_frames, bbx_file, index_fi
 
     frames = read_video(video_path)
 
-    object_list_response = get_object_list(video_path, client)
+    object_list_response = get_object_list(video_path, backend)
 
     print(object_list_response)
     obj_list = extract_num_object(object_list_response)
@@ -761,7 +1034,42 @@ if __name__ == "__main__":
     parser.add_argument("--num_key_frames", type=int, help="Number of key frames")
     parser.add_argument("--bbx_file", type=str, help="Path to store coordinates of bounding boxes")
     parser.add_argument("--index_file", type=str, help="Path to store key frame indexes")
+    parser.add_argument(
+        "--vlm_backend_type",
+        type=str,
+        default="openai_compatible",
+        choices=["openai_compatible", "transformers"],
+        help="VLM backend type.",
+    )
+    parser.add_argument(
+        "--vlm_model",
+        type=str,
+        default="qwen3.5:9b",
+        help="OpenAI-compatible model name, or one of the predefined local transformers model keys.",
+    )
+    parser.add_argument(
+        "--vlm_base_url",
+        type=str,
+        default="http://127.0.0.1:11434/v1",
+        help="Base URL for OpenAI-compatible backends.",
+    )
+    parser.add_argument(
+        "--vlm_api_key",
+        type=str,
+        default="ollama",
+        help="API key for OpenAI-compatible backends.",
+    )
 
     args = parser.parse_args()
 
-    main(args.input, args.output, args.num_key_frames, args.bbx_file, args.index_file)
+    main(
+        args.input,
+        args.output,
+        args.num_key_frames,
+        args.bbx_file,
+        args.index_file,
+        args.vlm_backend_type,
+        args.vlm_model,
+        args.vlm_base_url,
+        args.vlm_api_key,
+    )
