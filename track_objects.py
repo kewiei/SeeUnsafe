@@ -57,8 +57,9 @@ def call_openai_api(prompt_messages, client):
     params = {
         # "model": "/data/data_1t/VLMs/Qwen3.5-9B",
         # "model": "/data/data_1t/VLMs/Llama-3.2-11B-Vision-Instruct",
-        "model": "/data/data_1t/VLMs/LLaVA-OneVision-2-8B-Instruct",
+        # "model": "/data/data_1t/VLMs/LLaVA-OneVision-2-8B-Instruct",
         # "model": "/data/data_1t/VLMs/InternVL3_5-8B",
+        "model": "qwen3.5:9b",
         "messages": prompt_messages,
         "max_tokens": 400,
         "temperature": 0,
@@ -79,6 +80,13 @@ def get_object_list(video_path, client):
         success, frame = video.read()
         if not success:
             break
+        h, w = frame.shape[:2]
+        max_side = 768
+        scale = min(max_side / max(h, w), 1.0)
+        if scale < 1.0:
+            new_w = int(w * scale)
+            new_h = int(h * scale)
+            frame = cv2.resize(frame, (new_w, new_h), interpolation=cv2.INTER_AREA)
         _, buffer = cv2.imencode(".jpg", frame)
         base64Frames.append(base64.b64encode(buffer).decode("utf-8"))
         frame_count += 1
@@ -89,22 +97,33 @@ def get_object_list(video_path, client):
     prompt_messages_state = [
         {
             "role": "system",
-            "content": [
-                "You are a transportation detector. Your task is to count and identify the cars and pedestrians in the provided image.",
-            ],
+            "content": "You are a transportation detector. Your task is to count and identify the cars and pedestrians in the provided image.",
         },
         {
             "role": "user",
             "content": [
-                "There are two kinds of objects, cars and pedestrians in the environment. We do not care about any other objects. Some pedestrians might be riding bicycles or motorcycles. Remember to count them in.",
-                "Your job is to count how many cars and pedestrians are there in the provided image."
-                "Based on the input picture, answer:",
-                "1. How many different cars are there in the environment?",
-                "2. How many different pedestrians are there in the environment?",
-                "You should strictly respond in the format of the following example without any additional information:",
-                "Car: 3",
-                "Pedestrian: 4",
-                *map(lambda x: {"image": x, "resize": 768}, base64Frames[0:1]),
+                {
+                    "type": "text",
+                    "text": (
+                        "There are two kinds of objects, cars and pedestrians in the environment. "
+                        "We do not care about any other objects. Some pedestrians might be riding "
+                        "bicycles or motorcycles. Remember to count them in. "
+                        "Your job is to count how many cars and pedestrians are there in the provided image. "
+                        "Based on the input picture, answer:\n"
+                        "1. How many different cars are there in the environment?\n"
+                        "2. How many different pedestrians are there in the environment?\n"
+                        "You should strictly respond in the format of the following example without any additional information:\n"
+                        "Car: 3\n"
+                        "Pedestrian: 4"
+                    ),
+                },
+                *[
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:image/jpeg;base64,{frame}"},
+                    }
+                    for frame in base64Frames[0:1]
+                ],
             ],
         },
     ]
@@ -392,8 +411,8 @@ def main(input_video_path, output_video_path, num_key_frames, bbx_file, index_fi
     # First Part: Get object list from first key_frame using VLM
     # client = OpenAI(api_key=projectkey)
     client = OpenAI(
-        api_key="EMPTY",
-        base_url="http://127.0.0.1:8000/v1",
+        api_key="ollama",
+        base_url="http://127.0.0.1:11434/v1",
     )
 
     ckpt_repo_id = "ShilongLiu/GroundingDINO"
