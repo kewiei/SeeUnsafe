@@ -20,15 +20,23 @@ import csv
 import ffmpy
 import ast
 from vlm_video import extract_frame_list  # import extract_frames
-# set up your openai api key
-client = OpenAI(api_key=mykey)
+
+client = OpenAI(
+    api_key="ollama",
+    base_url="http://127.0.0.1:11434/v1",
+)
+
+
 # def for calling openai api with different prompts
-def call_openai_api(prompt_messages):
+def call_openai_api(prompt_messages, client):
     params = {
-        "model": "gpt-4o",
+        "model": "qwen3.5:9b",
+        # "model": "llama3.2-vision:11b",
+        # "model": "llava",
+        # "model": "blaifa/InternVL3_5:8b",
         "messages": prompt_messages,
         "max_tokens": 400,
-        "temperature": 0
+        "temperature": 0,
     }
     result = client.chat.completions.create(**params)
     return result.choices[0].message.content
@@ -85,31 +93,57 @@ def process_images(selected_frames, time_stamps):
         prompt_messages_relevance_pick = [
             {
                 "role": "system",
-                "content": [
-                    "You are a traffic accident inspector. You need to determine which class (normal, near-miss, or collision among road users) the provided videos are. Notice that some but not all of the pedestrians are marked with green contour and some but not all of the cars are marked with red contour. Use that to help with your observation.",
-                    "The normal class refers to no sudden deviations in speed, direction, or proximity between cars or between cars and pedestrians, or no objects are detected in the videos.",
-                    "The near-miss class depicts situations where vehicles or pedestrians come extremely close to colliding but ultimately avoid impact. These events often involve abrupt changes in speed, direction, or proximity, indicating a high risk of an accident that was narrowly avoided.",
-                    "The collision class depicts events where vehicles, pedestrians, or objects come into direct contact, resulting in an impact. These incidents often involve significant changes in speed or direction due to the collision, and can lead to visible damage or injury.",
-                    "We use 0 for near-miss, 1 for collision, and 2 for normal to represent the video class.",
-                    "You will receive a sequence of images as well as the corresponding time step as input. They are arranged in chronological order, representing events that are observed sequentially. The time step is 0.1 seconds. Based on this, determine the video class and answer questions.",
-                    ],
+                "content": (
+                    "You are a traffic accident inspector. You need to determine which class "
+                    "(normal, near-miss, or collision among road users) the provided videos are. "
+                    "Notice that some but not all of the pedestrians are marked with green contour "
+                    "and some but not all of the cars are marked with red contour. Use that to help "
+                    "with your observation. "
+                    "The normal class refers to no sudden deviations in speed, direction, or proximity "
+                    "between cars or between cars and pedestrians, or no objects are detected in the videos. "
+                    "The near-miss class depicts situations where vehicles or pedestrians come extremely "
+                    "close to colliding but ultimately avoid impact. These events often involve abrupt "
+                    "changes in speed, direction, or proximity, indicating a high risk of an accident "
+                    "that was narrowly avoided. "
+                    "The collision class depicts events where vehicles, pedestrians, or objects come into "
+                    "direct contact, resulting in an impact. These incidents often involve significant "
+                    "changes in speed or direction due to the collision, and can lead to visible damage "
+                    "or injury. "
+                    "We use 0 for near-miss, 1 for collision, and 2 for normal to represent the video class. "
+                    "You will receive a sequence of images as well as the corresponding time step as input. "
+                    "They are arranged in chronological order, representing events that are observed "
+                    "sequentially. The time step is 0.1 seconds. Based on this, determine the video class "
+                    "and answer questions."
+                ),
             },
             {
                 "role": "user",
                 "content": [
-                    "Three images are arranged in chronological order, depicting a traffic event. Please choose one from normal, near-miss, and collision that can best describe the given video.",
-                    "If so, what types of road users are involved, and in what context do these traffic anomalies occur?",
-                    "Respond in the format of the following example without any additional information:",
-                    "Video Class: type of integer indicating the video class. For example: 0 for near-miss, 1 for collision, and 2 for normal.",
-                    "Object Detail: type of string describing the appearance of road users. For example: The involved road users are a middle-aged male pedestrian and a white sedan",
-                    "Scene Context: type of string describing the scene environment. For example: Sunny day with dry road surface in a curbside area near an intersection, under daytime lighting with moderate mixed traffic.",
-                    "Justification: type of string explaining the reason why a traffic anomaly occurs or why a traffic anomaly doesn't exist. For example: The pedestrian's pose changes from walking to a sudden stop, indicating an unexpected reaction to the vehicle. The vehicle shows a significant deviation from its original trajectory, indicating that it misjudged the pedestrian's path. This heavy deviation led to the vehicle failing to avoid the pedestrian, resulting in a collision.",
-                    "The images are as follows:",
-                    *map(lambda x: {"image": x, "resize": 768}, input_frame_pick),
+                    {
+                        "type": "text",
+                        "text": (
+                            "The following images are arranged in chronological order and depict a traffic event. "
+                            f"The relative timestamps in seconds are: {zeroed_time_stamps}. "
+                            "Please choose one from normal, near-miss, and collision that can best describe the given video. "
+                            "If so, what types of road users are involved, and in what context do these traffic anomalies occur? "
+                            "Respond in the format of the following example without any additional information:\n"
+                            "Video Class: type of integer indicating the video class. For example: 0 for near-miss, 1 for collision, and 2 for normal.\n"
+                            "Object Detail: type of string describing the appearance of road users. For example: The involved road users are a middle-aged male pedestrian and a white sedan\n"
+                            "Scene Context: type of string describing the scene environment. For example: Sunny day with dry road surface in a curbside area near an intersection, under daytime lighting with moderate mixed traffic.\n"
+                            "Justification: type of string explaining the reason why a traffic anomaly occurs or why a traffic anomaly doesn't exist. For example: The pedestrian's pose changes from walking to a sudden stop, indicating an unexpected reaction to the vehicle. The vehicle shows a significant deviation from its original trajectory, indicating that it misjudged the pedestrian's path. This heavy deviation led to the vehicle failing to avoid the pedestrian, resulting in a collision."
+                        ),
+                    },
+                    *[
+                        {
+                            "type": "image_url",
+                            "image_url": {"url": f"data:image/jpeg;base64,{frame}"},
+                        }
+                        for frame in input_frame_pick
                     ],
+                ],
             },
         ]
-        response = call_openai_api(prompt_messages_relevance_pick)
+        response = call_openai_api(prompt_messages_relevance_pick, client)
         # print(prompt_messages_relevance_pick)
         print(response)
         string_cache += response + "\n"

@@ -1,29 +1,38 @@
-from IPython.display import display, Image, Audio
+from IPython.display import Image, display
 
-import cv2
 import base64
-import time
-from openai import OpenAI
-import os
-import requests
+import cv2
 
-def extract_frames(video_path):
+
+def _encode_frame(frame):
+    success, buffer = cv2.imencode(".jpg", frame)
+    if not success:
+        raise ValueError("Failed to encode frame as JPEG.")
+    return base64.b64encode(buffer).decode("utf-8")
+
+
+def extract_frame_list(frames):
+    base64_frames = [_encode_frame(frame) for frame in frames]
+    print(len(base64_frames), "frames encoded.")
+    return base64_frames
+
+
+def extract_frames(video_path, preview=False):
     video = cv2.VideoCapture(video_path)
 
-    base64Frames = []
+    base64_frames = []
     while video.isOpened():
         success, frame = video.read()
         if not success:
             break
-        _, buffer = cv2.imencode(".jpg", frame)
-        base64Frames.append(base64.b64encode(buffer).decode("utf-8"))
+        base64_frames.append(_encode_frame(frame))
 
     video.release()
-    print(len(base64Frames), "frames read.")
-    
-    display_handle = display(None, display_id=True)
-    for img in base64Frames:
-        display_handle.update(Image(data=base64.b64decode(img.encode("utf-8"))))
-        # time.sleep(0.025)
+    print(len(base64_frames), "frames read.")
 
-    return base64Frames
+    if preview and base64_frames:
+        display_handle = display(None, display_id=True)
+        for img in base64_frames:
+            display_handle.update(Image(data=base64.b64decode(img.encode("utf-8"))))
+
+    return base64_frames
