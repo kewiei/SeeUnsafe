@@ -28,9 +28,9 @@ client = OpenAI(
 
 
 # def for calling openai api with different prompts
-def call_openai_api(prompt_messages, client):
+def call_openai_api(prompt_messages, client, model_name):
     params = {
-        "model": "qwen3.5:9b",
+        "model": model_name,
         # "model": "llama3.2-vision:11b",
         # "model": "llava",
         # "model": "blaifa/InternVL3_5:8b",
@@ -79,7 +79,7 @@ def save_results_to_txt(string_cache, output_file):
         file.write(string_cache + "\n")
     print(f"Results appended to {output_file}")
 
-def process_images(selected_frames, time_stamps):
+def process_images(selected_frames, time_stamps, model_name):
     string_cache = ""  # cache for CaP operations
     i = 0
     while i < len(selected_frames):
@@ -143,7 +143,7 @@ def process_images(selected_frames, time_stamps):
                 ],
             },
         ]
-        response = call_openai_api(prompt_messages_relevance_pick, client)
+        response = call_openai_api(prompt_messages_relevance_pick, client, model_name)
         # print(prompt_messages_relevance_pick)
         print(response)
         string_cache += response + "\n"
@@ -162,8 +162,9 @@ def save_results_to_csv(input_file, string_cache, output_file):
         writer.writerow([f"{input_file}", string_cache])
     print(f"Results appended to {output_file}")
 
-def main(input_video_path, frame_index_list, output_file):
+def main(input_video_path, frame_index_list, output_file, model_name):
     frame_index_list = ast.literal_eval(frame_index_list)
+    frame_index_list = [int(index) for index in frame_index_list]
     # Calculate the timestamp for each key frame
     base_frame_index = frame_index_list[0]
     time_stamps = [(index - base_frame_index) * 0.1 for index in frame_index_list]
@@ -194,7 +195,7 @@ def main(input_video_path, frame_index_list, output_file):
             print(f"Frame index {index} is out of range for this video.")
     cap.release()
     selected_frames1 = extract_frame_list(selected_raw_frames1)
-    string_cache = process_images(selected_frames1, time_stamps)
+    string_cache = process_images(selected_frames1, time_stamps, model_name)
     print(string_cache)
     save_results_to_txt(string_cache, output_file)
 
@@ -204,6 +205,7 @@ if __name__ == "__main__":
     parser.add_argument('--input', type=str, required=True, help='Input video path')
     parser.add_argument('--list', type=str, required=True, help='List of key frame indexes')
     parser.add_argument('--output', type=str, required=True, help='Output file path (txt format)')
+    parser.add_argument('--model_name', type=str, required=True, help='Model name for the VLM request')
     args = parser.parse_args()
     # Call the main function with arguments
-    main(args.input, args.list, args.output)
+    main(args.input, args.list, args.output, args.model_name)

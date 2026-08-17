@@ -53,9 +53,9 @@ def image_to_base64(image):
     return img_str
 
 
-def call_openai_api(prompt_messages, client):
+def call_openai_api(prompt_messages, client, model_name):
     params = {
-        "model": "qwen3.5:9b",
+        "model": model_name,
         # "model": "llama3.2-vision:11b",
         # "model": "llava",
         # "model": "blaifa/InternVL3_5:8b",
@@ -67,7 +67,7 @@ def call_openai_api(prompt_messages, client):
     return result.choices[0].message.content
 
 
-def get_object_list(video_path, client):
+def get_object_list(video_path, client, model_name):
     # Use the first frame for encoding
     video = cv2.VideoCapture(video_path)
 
@@ -127,7 +127,7 @@ def get_object_list(video_path, client):
         },
     ]
 
-    response_state = call_openai_api(prompt_messages_state, client)
+    response_state = call_openai_api(prompt_messages_state, client, model_name)
     return response_state
 
 
@@ -342,7 +342,7 @@ def process_mask_signal(mask_add, mask_min):
     n = len(mask_add)
 
     fig, axes = plt.subplots(n * 2, 1, figsize=(10, 5 * n * 2), sharex=True, sharey=True)
-    axes = axes.flatten()
+    axes = np.atleast_1d(axes).flatten()
 
     filtered_mask_add = {}
     filtered_mask_min = {}
@@ -370,13 +370,13 @@ def process_mask_signal(mask_add, mask_min):
         axes[index + 1].plot(filtered_data2, linestyle="-", color="b")
         index += 2
 
-    plt.show()
+    plt.close(fig)
 
     def sigmoid(x):
         return 1 / (1 + np.exp(-x))
 
     fig, axes = plt.subplots(n * 2, 1, figsize=(10, 5 * n * 2), sharex=True, sharey=True)
-    axes = axes.flatten()
+    axes = np.atleast_1d(axes).flatten()
     index = 0
 
     for k in filtered_mask_add.keys():
@@ -390,10 +390,10 @@ def process_mask_signal(mask_add, mask_min):
         axes[index + 1].plot(filtered_mask_min[k], linestyle="-", color="b")
         index += 2
 
-    plt.show()
+    plt.close(fig)
 
     fig, axes = plt.subplots(n, 1, figsize=(10, 5 * n), sharex=True, sharey=True)
-    axes = axes.flatten()
+    axes = np.atleast_1d(axes).flatten()
     index = 0
 
     final_result = {}
@@ -403,10 +403,10 @@ def process_mask_signal(mask_add, mask_min):
         axes[index].plot(final_result[k], linestyle="-", color="b")
         index += 1
 
-    plt.show()
+    plt.close(fig)
 
 
-def main(input_video_path, output_video_path, num_key_frames, bbx_file, index_file):
+def main(input_video_path, output_video_path, num_key_frames, bbx_file, index_file, model_name):
     # First Part: Get object list from first key_frame using VLM
     # client = OpenAI(api_key=projectkey)
     client = OpenAI(
@@ -440,7 +440,7 @@ def main(input_video_path, output_video_path, num_key_frames, bbx_file, index_fi
 
     frames = read_video(video_path)
 
-    object_list_response = get_object_list(video_path, client)
+    object_list_response = get_object_list(video_path, client, model_name)
 
     print(object_list_response)
     obj_list = extract_num_object(object_list_response)
@@ -760,7 +760,15 @@ if __name__ == "__main__":
     parser.add_argument("--num_key_frames", type=int, help="Number of key frames")
     parser.add_argument("--bbx_file", type=str, help="Path to store coordinates of bounding boxes")
     parser.add_argument("--index_file", type=str, help="Path to store key frame indexes")
+    parser.add_argument("--model_name", type=str, required=True, help="Model name for the VLM request")
 
     args = parser.parse_args()
 
-    main(args.input, args.output, args.num_key_frames, args.bbx_file, args.index_file)
+    main(
+        args.input,
+        args.output,
+        args.num_key_frames,
+        args.bbx_file,
+        args.index_file,
+        args.model_name,
+    )
