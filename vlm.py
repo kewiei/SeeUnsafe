@@ -38,6 +38,8 @@ def call_openai_api(prompt_messages, client, model_name):
         "max_tokens": 400,
         "temperature": 0,
     }
+    if model_name == "qwen3.5:9b":
+        params["extra_body"] = {"reasoning_effort": "none"}
     result = client.chat.completions.create(**params)
     return result.choices[0].message.content
 
