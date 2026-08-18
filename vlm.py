@@ -71,14 +71,16 @@ def parse_closest_object_and_relationship(response):
     print("Error parsing reference object and relationship from response:", response)
     return None, None
 
-def save_results_to_txt(string_cache, output_file):
+def save_results_to_txt(string_cache, output_file, tracked_video_path=None):
     """
     Save results to a text file.
     :param string_cache: String containing the processed results.
     :param output_file: Path to the output text file.
     """
     with open(output_file, mode='a') as file:
-        file.write(string_cache + "\n")
+        if tracked_video_path is not None:
+            file.write(f"Tracked Video: {tracked_video_path}\n")
+        file.write(string_cache.rstrip() + "\n\n")
     print(f"Results appended to {output_file}")
 
 def process_images(selected_frames, time_stamps, model_name):
@@ -199,7 +201,11 @@ def main(input_video_path, frame_index_list, output_file, model_name):
     selected_frames1 = extract_frame_list(selected_raw_frames1)
     string_cache = process_images(selected_frames1, time_stamps, model_name)
     print(string_cache)
-    save_results_to_txt(string_cache, output_file)
+    save_results_to_txt(
+        string_cache,
+        output_file,
+        tracked_video_path=input_video_path,
+    )
 
 
 if __name__ == "__main__":
