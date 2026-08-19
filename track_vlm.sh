@@ -18,6 +18,7 @@ for model_name in "${model_names[@]}"; do
     answer_file="/home/tianmu/gitroot/SeeUnsafe/answer_${model_tag}.txt"
 
     mkdir -p "$tracked_root"
+    : > "$answer_file"
 
     find "$input_root" -type f \( \
         -iname "*.mp4" -o \
