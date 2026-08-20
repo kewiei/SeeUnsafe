@@ -43,7 +43,6 @@ from segment_anything import build_sam, SamPredictor
 from huggingface_hub import hf_hub_download
 
 sys.path.append(os.path.join(os.getcwd(), "GroundingDINO"))
-os.environ["CUDA_VISIBLE_DEVICES"] = "0,1"
 
 
 def image_to_base64(image):
@@ -408,7 +407,26 @@ def process_mask_signal(mask_add, mask_min):
     plt.close(fig)
 
 
-def main(input_video_path, output_video_path, num_key_frames, bbx_file, index_file, model_name):
+def main(
+    input_video_path,
+    output_video_path,
+    num_key_frames,
+    bbx_file,
+    index_file,
+    model_name,
+    gpu_index,
+):
+    if torch.cuda.is_available():
+        if gpu_index < 0 or gpu_index >= torch.cuda.device_count():
+            raise ValueError(
+                f"GPU index {gpu_index} is unavailable; "
+                f"found {torch.cuda.device_count()} CUDA device(s)."
+            )
+        torch.cuda.set_device(gpu_index)
+        device_name = f"cuda:{gpu_index}"
+    else:
+        device_name = "cpu"
+
     # First Part: Get object list from first key_frame using VLM
     # client = OpenAI(api_key=projectkey)
     client = OpenAI(
@@ -424,7 +442,7 @@ def main(input_video_path, output_video_path, num_key_frames, bbx_file, index_fi
         ckpt_repo_id, ckpt_filenmae, ckpt_config_filename
     )
 
-    DEVICE = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+    DEVICE = torch.device(device_name)
 
     sam_checkpoint = "sam_vit_h_4b8939.pth"
     sam = build_sam(checkpoint=sam_checkpoint)
@@ -542,7 +560,7 @@ def main(input_video_path, output_video_path, num_key_frames, bbx_file, index_fi
     # Use bfloat16 for the entire notebook
     torch.autocast(device_type="cuda", dtype=torch.bfloat16).__enter__()
 
-    if torch.cuda.get_device_properties(0).major >= 8:
+    if torch.cuda.get_device_properties(gpu_index).major >= 8:
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
 
@@ -550,7 +568,7 @@ def main(input_video_path, output_video_path, num_key_frames, bbx_file, index_fi
     model_cfg = "sam2_hiera_l.yaml"
 
     predictor = build_sam2_video_predictor(
-        model_cfg, sam2_checkpoint, device="cuda:0"
+        model_cfg, sam2_checkpoint, device=device_name
     )
 
     # First Round for sampling
@@ -601,9 +619,9 @@ def main(input_video_path, output_video_path, num_key_frames, bbx_file, index_fi
     del inference_state
     del predictor
     torch.cuda.empty_cache()
-    torch.cuda.set_device(1)
-
-    predictor = build_sam2_video_predictor(model_cfg, sam2_checkpoint)
+    predictor = build_sam2_video_predictor(
+        model_cfg, sam2_checkpoint, device=device_name
+    )
 
     video_dir = os.path.dirname(video_path) + "/" + video_path.split("/")[-1].split(".")[0]
     if not os.path.exists(video_dir):
@@ -763,6 +781,12 @@ if __name__ == "__main__":
     parser.add_argument("--bbx_file", type=str, help="Path to store coordinates of bounding boxes")
     parser.add_argument("--index_file", type=str, help="Path to store key frame indexes")
     parser.add_argument("--model_name", type=str, required=True, help="Model name for the VLM request")
+    parser.add_argument(
+        "--gpu",
+        type=int,
+        default=0,
+        help="CUDA GPU index to use (default: 0)",
+    )
 
     args = parser.parse_args()
 
@@ -773,4 +797,5 @@ if __name__ == "__main__":
         args.bbx_file,
         args.index_file,
         args.model_name,
+        args.gpu,
     )
