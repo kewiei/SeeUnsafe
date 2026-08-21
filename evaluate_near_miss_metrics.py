@@ -97,12 +97,12 @@ def format_pct(value: float) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Compare answer_*.txt predictions against filename_labels.csv and report episode-level metrics."
+        description="Compare answer_*.txt predictions against manual_inspect_video_list.csv and report episode-level metrics."
     )
     parser.add_argument(
         "--labels",
         type=Path,
-        default=Path("filename_labels.csv"),
+        default=Path("manual_inspect_video_list.csv"),
         help="CSV file with filename,label columns.",
     )
     parser.add_argument(
