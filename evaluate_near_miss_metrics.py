@@ -102,7 +102,7 @@ def main() -> None:
     parser.add_argument(
         "--labels",
         type=Path,
-        default=Path("manual_inspect_video_list.csv"),
+        default=Path("/home/tianmu/gitroot/carla_video/manual_inspect_video_list.csv"),
         help="CSV file with filename,label columns.",
     )
     parser.add_argument(

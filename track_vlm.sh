@@ -2,17 +2,19 @@
 
 set -euo pipefail
 
-input_root="/home/tianmu/gitroot/carla_video"
+input_root="/data/data_4t/carla_video/src_video"
 model_names=(
+    # "llava-llama3:8b"
+    # "llava"
     "qwen3.5:9b"
-    "llama3.2-vision:11b"
-    "llava"
+    "minicpm-v4.5:8b"
     "blaifa/InternVL3_5:8b"
+    "gemma3:12b"
 )
 
 for model_name in "${model_names[@]}"; do
     model_tag="$(printf '%s' "$model_name" | tr '/:' '__')"
-    tracked_root="/home/tianmu/gitroot/carla_video_tracked_${model_tag}"
+    tracked_root="/data/data_4t/carla_video/carla_video_tracked_${model_tag}"
     bbx_file="/home/tianmu/gitroot/SeeUnsafe/bbx_file_${model_tag}.csv"
     index_file="/home/tianmu/gitroot/SeeUnsafe/index_file_${model_tag}.csv"
     answer_file="/home/tianmu/gitroot/SeeUnsafe/answer_${model_tag}.txt"
