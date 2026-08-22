@@ -22,7 +22,7 @@ for model_name in "${model_names[@]}"; do
     mkdir -p "$tracked_root"
     : > "$answer_file"
 
-    find "$input_root" -type f \( \
+    find "$input_root" -maxdepth 1 -type f \( \
         -iname "*.mp4" -o \
         -iname "*.mov" \) | while IFS= read -r input_video; do
         relative_path="${input_video#"$input_root"/}"
