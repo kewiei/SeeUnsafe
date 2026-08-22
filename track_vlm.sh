@@ -4,12 +4,12 @@ set -euo pipefail
 
 input_root="/data/data_4t/carla_video/src_video"
 model_names=(
-    # "llava-llama3:8b"
     # "llava"
-    "qwen3.5:9b"
-    "minicpm-v4.5:8b"
-    "blaifa/InternVL3_5:8b"
-    "gemma3:12b"
+    # "qwen3.5:9b"
+    "llava-llama3:8b"
+    # "minicpm-v4.5:8b"
+    # "blaifa/InternVL3_5:8b"
+    # "gemma3:12b"
 )
 
 for model_name in "${model_names[@]}"; do

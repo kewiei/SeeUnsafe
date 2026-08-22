@@ -96,7 +96,14 @@ def get_object_list(video_path, client, model_name):
     prompt_messages_state = [
         {
             "role": "system",
-            "content": "You are a transportation detector. Your task is to count and identify the cars and pedestrians in the provided image.",
+            "content": (
+                "You are a transportation detector. Your task is to count and identify "
+                "the cars and pedestrians in the provided image. Return only the final "
+                "answer required by the user. Do not provide reasoning, analysis, "
+                "explanations, intermediate steps, or chain-of-thought. Do not use "
+                "<think> tags, Markdown, headings, or preambles. Follow the required "
+                "output format exactly."
+            ),
         },
         {
             "role": "user",

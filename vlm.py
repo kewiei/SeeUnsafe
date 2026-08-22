@@ -116,7 +116,11 @@ def process_images(selected_frames, time_stamps, model_name):
                     "You will receive a sequence of images as well as the corresponding time step as input. "
                     "They are arranged in chronological order, representing events that are observed "
                     "sequentially. The time step is 0.1 seconds. Based on this, determine the video class "
-                    "and answer questions."
+                    "and answer questions. Return only the final answer required by the user. Do not "
+                    "provide reasoning, analysis, intermediate steps, or chain-of-thought. Do not use "
+                    "<think> tags, Markdown, headings, or preambles. Follow the required output format "
+                    "exactly. The required Justification field must contain only a concise, final "
+                    "evidence-based conclusion, not a step-by-step reasoning process."
                 ),
             },
             {
