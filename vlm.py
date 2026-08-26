@@ -26,6 +26,13 @@ client = OpenAI(
     base_url="http://127.0.0.1:11434/v1",
 )
 
+REQUIRED_OUTPUT_LINES = (
+    "Video Class: <0, 1, or 2>",
+    "Object Detail: <road-user description>",
+    "Scene Context: <scene description>",
+    "Justification: <concise evidence-based conclusion>",
+)
+
 
 # def for calling openai api with different prompts
 def call_openai_api(prompt_messages, client, model_name):
@@ -41,6 +48,49 @@ def call_openai_api(prompt_messages, client, model_name):
     params["extra_body"] = {"reasoning_effort": "none"}
     result = client.chat.completions.create(**params)
     return result.choices[0].message.content
+
+
+def is_required_output_format(response):
+    if not isinstance(response, str):
+        return False
+
+    lines = response.strip().splitlines()
+    prefixes = ("Video Class:", "Object Detail:", "Scene Context:", "Justification:")
+    if len(lines) != len(prefixes):
+        return False
+
+    for line, prefix in zip(lines, prefixes):
+        if not line.startswith(prefix) or not line[len(prefix):].strip():
+            return False
+
+    return bool(re.fullmatch(r"[012]", lines[0].split(":", 1)[1].strip()))
+
+
+def call_with_required_format(prompt_messages, client, model_name):
+    response = call_openai_api(prompt_messages, client, model_name)
+    if is_required_output_format(response):
+        return response
+
+    correction_messages = [
+        *prompt_messages,
+        {"role": "assistant", "content": response},
+        {
+            "role": "user",
+            "content": (
+                "Your previous response is invalid because it is not the required classification "
+                "format. Do not describe the images. Reply with exactly these four non-empty lines "
+                "and no other text:\n"
+                + "\n".join(REQUIRED_OUTPUT_LINES)
+            ),
+        },
+    ]
+    corrected_response = call_openai_api(correction_messages, client, model_name)
+    if is_required_output_format(corrected_response):
+        return corrected_response
+
+    raise RuntimeError(
+        "Model did not return the required four-line classification format after a correction retry."
+    )
 
 def extract_keywords_pick(response):
     try:
@@ -147,10 +197,18 @@ def process_images(selected_frames, time_stamps, model_name):
                         }
                         for frame in input_frame_pick
                     ],
+                    {
+                        "type": "text",
+                        "text": (
+                            "MANDATORY OUTPUT: Do not caption or narrate the images. Output exactly four "
+                            "non-empty lines and nothing else:\n"
+                            + "\n".join(REQUIRED_OUTPUT_LINES)
+                        ),
+                    },
                 ],
             },
         ]
-        response = call_openai_api(prompt_messages_relevance_pick, client, model_name)
+        response = call_with_required_format(prompt_messages_relevance_pick, client, model_name)
         # print(prompt_messages_relevance_pick)
         print(response)
         string_cache += response + "\n"

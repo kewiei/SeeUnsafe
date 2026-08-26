@@ -6,7 +6,11 @@ from pathlib import Path
 
 TRACKED_VIDEO_PREFIX = "Tracked Video: "
 VIDEO_CLASS_PATTERN = re.compile(r"^\s*Video Class:\s*(\d+)\b", re.MULTILINE)
-NEAR_MISS_CLASS = 1
+CLASS_NAMES = {
+    0: "normal",
+    1: "near_miss",
+    2: "collision",
+}
 
 
 def normalize_video_name(name: str) -> str:
@@ -31,7 +35,7 @@ def parse_answer_file(answer_path: Path) -> tuple[dict[str, int], list[str]]:
     sections = re.split(r"(?m)^Tracked Video:\s*", text)
 
     predictions_by_video: dict[str, int] = {}
-    warnings: list[str] = []
+    parsed_sections: list[tuple[str, int | None]] = []
 
     for section in sections[1:]:
         lines = section.splitlines()
@@ -42,13 +46,23 @@ def parse_answer_file(answer_path: Path) -> tuple[dict[str, int], list[str]]:
         normalized_name = normalize_video_name(tracked_path)
         raw_predictions = [int(value) for value in VIDEO_CLASS_PATTERN.findall(section)]
         aggregated = aggregate_prediction(raw_predictions)
+        parsed_sections.append((normalized_name, aggregated))
 
         if aggregated is None:
-            warnings.append(f"{answer_path.name}: no Video Class found for {normalized_name}")
             continue
 
         predictions_by_video[normalized_name] = aggregated
 
+    warnings: list[str] = []
+    videos_with_later_prediction: set[str] = set()
+    for normalized_name, aggregated in reversed(parsed_sections):
+        if aggregated is None:
+            if normalized_name not in videos_with_later_prediction:
+                warnings.append(f"{answer_path.name}: no Video Class found for {normalized_name}")
+        else:
+            videos_with_later_prediction.add(normalized_name)
+
+    warnings.reverse()
     return predictions_by_video, warnings
 
 
@@ -56,9 +70,10 @@ def compute_metrics(labels: dict[str, int], predictions: dict[str, int]) -> dict
     common_files = sorted(set(labels) & set(predictions))
 
     correct = 0
-    tp = 0
-    fp = 0
-    fn = 0
+    class_counts = {
+        class_id: {"tp": 0, "fp": 0, "fn": 0}
+        for class_id in CLASS_NAMES
+    }
 
     for filename in common_files:
         gold = labels[filename]
@@ -66,29 +81,46 @@ def compute_metrics(labels: dict[str, int], predictions: dict[str, int]) -> dict
 
         if pred == gold:
             correct += 1
-        if pred == NEAR_MISS_CLASS and gold == NEAR_MISS_CLASS:
-            tp += 1
-        elif pred == NEAR_MISS_CLASS and gold != NEAR_MISS_CLASS:
-            fp += 1
-        elif pred != NEAR_MISS_CLASS and gold == NEAR_MISS_CLASS:
-            fn += 1
+
+        for class_id, counts in class_counts.items():
+            if pred == class_id and gold == class_id:
+                counts["tp"] += 1
+            elif pred == class_id:
+                counts["fp"] += 1
+            elif gold == class_id:
+                counts["fn"] += 1
 
     total = len(common_files)
-    accuracy = correct / total if total else 0.0
-    precision = tp / (tp + fp) if (tp + fp) else 0.0
-    recall = tp / (tp + fn) if (tp + fn) else 0.0
-    f1 = (2 * precision * recall / (precision + recall)) if (precision + recall) else 0.0
-
-    return {
+    metrics: dict[str, float | int] = {
         "matched": total,
         "correct": correct,
-        "accuracy": accuracy,
-        "nm_precision": precision,
-        "nm_f1": f1,
-        "tp": tp,
-        "fp": fp,
-        "fn": fn,
+        "accuracy": correct / total if total else 0.0,
     }
+
+    for class_id, class_name in CLASS_NAMES.items():
+        counts = class_counts[class_id]
+        tp = counts["tp"]
+        fp = counts["fp"]
+        fn = counts["fn"]
+        precision = tp / (tp + fp) if (tp + fp) else 0.0
+        recall = tp / (tp + fn) if (tp + fn) else 0.0
+
+        metrics[f"{class_name}_precision"] = precision
+        metrics[f"{class_name}_recall"] = recall
+        metrics[f"{class_name}_f1"] = (
+            2 * precision * recall / (precision + recall) if (precision + recall) else 0.0
+        )
+        metrics[f"{class_name}_tp"] = tp
+        metrics[f"{class_name}_fp"] = fp
+        metrics[f"{class_name}_fn"] = fn
+
+    # Preserve the original near-miss keys for callers using this function directly.
+    metrics["nm_precision"] = metrics["near_miss_precision"]
+    metrics["nm_f1"] = metrics["near_miss_f1"]
+    metrics["tp"] = metrics["near_miss_tp"]
+    metrics["fp"] = metrics["near_miss_fp"]
+    metrics["fn"] = metrics["near_miss_fn"]
+    return metrics
 
 
 def format_pct(value: float) -> str:
@@ -117,7 +149,14 @@ def main() -> None:
     labels = load_labels(args.labels)
     answer_files = args.answers or sorted(Path(".").glob("answer_*.txt"))
 
-    print(f"{'Model':<30} {'Acc.':>8} {'NM Prec.':>10} {'NM F1':>8} {'Matched':>8}")
+    print(
+        f"{'Model':<30} "
+        f"{'Acc.':>8} "
+        f"{'Normal Prec.':>13} {'Normal F1':>11} "
+        f"{'NM Prec.':>10} {'NM F1':>8} "
+        f"{'Collision Prec.':>16} {'Collision F1':>14} "
+        f"{'Matched':>8}"
+    )
 
     all_warnings: list[str] = []
     for answer_path in answer_files:
@@ -129,15 +168,19 @@ def main() -> None:
         print(
             f"{model_name:<30} "
             f"{format_pct(metrics['accuracy']):>8} "
+            f"{format_pct(metrics['normal_precision']):>13} "
+            f"{format_pct(metrics['normal_f1']):>11} "
             f"{format_pct(metrics['nm_precision']):>10} "
             f"{format_pct(metrics['nm_f1']):>8} "
+            f"{format_pct(metrics['collision_precision']):>16} "
+            f"{format_pct(metrics['collision_f1']):>14} "
             f"{metrics['matched']:>8}"
         )
 
         missing_labels = sorted(set(predictions) - set(labels))
         if missing_labels:
             all_warnings.append(
-                f"{answer_path.name}: {len(missing_labels)} predictions not found in labels, e.g. {missing_labels[:3]}"
+                f"{answer_path.name}: {len(missing_labels)} predictions not found in labels: {missing_labels}"
             )
 
         missing_predictions = sorted(set(labels) - set(predictions))
